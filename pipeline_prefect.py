@@ -10,6 +10,7 @@ Flows :
     python pipeline_prefect.py --flow train      # préparation + entraînement (+ sauvegarde)
     python pipeline_prefect.py --flow evaluate   # chargement du modèle + évaluation
     python pipeline_prefect.py --flow predict    # chargement du modèle + prédiction
+    python pipeline_prefect.py --flow api        # lance l'API FastAPI
 """
 
 import argparse
@@ -174,8 +175,25 @@ def flow_all():
     return resultats
 
 
+@task(name="launch-api")
+def launch_api():
+    """Démarre l'API FastAPI (reste active jusqu'à Ctrl+C)."""
+    get_run_logger().info("API disponible sur http://127.0.0.1:8000/docs")
+    subprocess.run(  # nosec B603 : liste d'arguments fixe, pas de shell
+        [PYTHON, "-m", "uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"],
+        check=False,
+    )
+
+
+@flow(name="api", log_prints=True)
+def flow_api():
+    """Lance l'API FastAPI."""
+    launch_api()
+
+
 FLOWS = {
     "all": flow_all,
+    "api": flow_api,
     "code": flow_code,
     "train": flow_train,
     "entrainement": flow_train,
