@@ -21,6 +21,7 @@ import sys
 from prefect import flow, get_run_logger, task
 
 import main
+import model_pipeline
 
 PYTHON = sys.executable
 FICHIERS_PROJET = ["model_pipeline.py", "main.py", "pipeline_prefect.py"]
@@ -119,6 +120,8 @@ def evaluate_model(modele, X_test, y_test):
     """Évalue le modèle (appel à main.etape_evaluate)."""
     resultats = main.etape_evaluate(modele, X_test, y_test)
     get_run_logger().info("Accuracy sur le test : %.3f", resultats["accuracy"])
+    run_id = model_pipeline.track_experiment(modele, resultats)
+    get_run_logger().info("Run MLflow enregistré : %s", run_id)
     return resultats
 
 
@@ -143,9 +146,10 @@ def flow_code():
 @flow(name="train", log_prints=True)
 def flow_train():
     """Préparation des données, entraînement et sauvegarde du modèle."""
-    X_train, _, y_train, _ = prepare_data()
+    X_train, X_test, y_train, y_test = prepare_data()
     modele = train_model(X_train, y_train)
     save_model(modele)
+    evaluate_model(modele, X_test, y_test)
 
 
 @flow(name="evaluate", log_prints=True)
@@ -191,9 +195,27 @@ def flow_api():
     launch_api()
 
 
+@task(name="launch-mlflow")
+def launch_mlflow():
+    """Démarre l'interface MLflow (reste active jusqu'à Ctrl+C)."""
+    get_run_logger().info("Interface MLflow : http://127.0.0.1:5000")
+    subprocess.run(  # nosec B603 : liste d'arguments fixe, pas de shell
+        [PYTHON, "-m", "mlflow", "ui", "--backend-store-uri", "sqlite:///mlflow.db",
+         "--host", "0.0.0.0", "--port", "5000"],
+        check=False,
+    )
+
+
+@flow(name="mlflow", log_prints=True)
+def flow_mlflow():
+    """Lance l'interface MLflow."""
+    launch_mlflow()
+
+
 FLOWS = {
     "all": flow_all,
     "api": flow_api,
+    "mlflow": flow_mlflow,
     "code": flow_code,
     "train": flow_train,
     "entrainement": flow_train,

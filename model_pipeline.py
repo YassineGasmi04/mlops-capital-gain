@@ -8,7 +8,11 @@ Chaque étape du notebook est encapsulée dans une fonction réutilisable :
 prepare_data, train_model, evaluate_model, save_model, load_model.
 """
 
+import os
+
 import joblib
+import mlflow
+import mlflow.sklearn
 import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
@@ -47,6 +51,8 @@ VARIABLES_CATEGORIELLES = ["education_groupe", "tranche_age", "occupation", "wor
 VARIABLES_NUMERIQUES = ["est_marie", "hours-per-week"]
 COLONNES_MANQUANTES = ["workclass", "occupation", "native-country"]
 RANDOM_STATE = 42
+MLFLOW_URI = os.getenv("MLFLOW_TRACKING_URI", "sqlite:///mlflow.db")
+NOM_EXPERIENCE = "capital-gain"
 
 
 def regrouper_education(niveau):
@@ -198,3 +204,34 @@ def predict(modele, profils):
     """
     X = pd.DataFrame(profils)[VARIABLES_CATEGORIELLES + VARIABLES_NUMERIQUES]
     return np.asarray(modele.predict(X))
+
+
+def track_experiment(modele, metriques, nom_run="random_forest", chemin_modele="model.joblib"):
+    """Enregistre un run MLflow : hyperparamètres, métriques, artefacts et modèle.
+
+    metriques : le dictionnaire retourné par evaluate_model.
+    Retourne l'identifiant du run.
+    """
+    mlflow.set_tracking_uri(MLFLOW_URI)
+    mlflow.set_experiment(NOM_EXPERIENCE)
+    foret = modele.named_steps["modele"]
+    parametres = foret.get_params()
+    with mlflow.start_run(run_name=nom_run) as run:
+        mlflow.log_params(
+            {cle: parametres[cle] for cle in ("n_estimators", "max_depth", "min_samples_leaf")}
+        )
+        mlflow.log_metrics(
+            {cle: float(val) for cle, val in metriques.items() if cle != "confusion_matrix"}
+        )
+        mlflow.log_dict({"confusion_matrix": metriques["confusion_matrix"]}, "confusion_matrix.json")
+        if os.path.exists(chemin_modele):
+            mlflow.log_artifact(chemin_modele)
+        try:
+            mlflow.sklearn.log_model(
+                modele,
+                name="model",
+                skops_trusted_types=["sklearn.tree._tree.Tree"],
+            )
+        except TypeError:  # anciennes versions de MLflow (2.x)
+            mlflow.sklearn.log_model(modele, artifact_path="model")
+        return run.info.run_id
