@@ -2,18 +2,25 @@
 
 Lancer : uvicorn app:app --reload --host 0.0.0.0 --port 8000
 Docs   : http://127.0.0.1:8000/docs
+UI web : http://127.0.0.1:8000/ui  (Atelier 6, excellence)
+
+Atelier 6 : si la variable MODEL_URI est définie (ex. dossier d'artefacts MLflow
+copié dans l'image Docker), le modèle est chargé avec MLflow ; sinon avec joblib.
 """
 
 import os
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 import model_pipeline
 
 MODEL_PATH = os.getenv("MODEL_PATH", "model.joblib")
 DATA_PATH = os.getenv("DATA_PATH", "adult.data")
+MODEL_URI = os.getenv("MODEL_URI")  # ex. /app/model ou models:/capital-gain/1
+DOSSIER_STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 
 app = FastAPI(title="API de prédiction des gains en capital", version="0.1.0")
 
@@ -22,7 +29,16 @@ ETAT = {"modele": None}
 
 
 def charger_modele():
-    """Charge le modèle entraîné depuis le disque."""
+    """Charge le modèle : artefact MLflow (MODEL_URI) en priorité, sinon fichier joblib."""
+    if MODEL_URI:
+        try:
+            import mlflow.sklearn  # pylint: disable=import-outside-toplevel
+
+            ETAT["modele"] = mlflow.sklearn.load_model(MODEL_URI)
+            print(f"Model loaded from MLflow artifacts: {MODEL_URI}")
+            return
+        except Exception as erreur:  # pylint: disable=broad-except
+            print(f"ERREUR : chargement MLflow impossible ({MODEL_URI}) : {erreur}")
     try:
         ETAT["modele"] = model_pipeline.load_model(MODEL_PATH)
         print(f"Model loaded from {MODEL_PATH}")
@@ -77,7 +93,19 @@ class ParamsRetrain(BaseModel):
 @app.get("/")
 def index():
     """Page d'accueil de l'API."""
-    return {"message": "API opérationnelle. Documentation sur /docs"}
+    return {"message": "API opérationnelle. Documentation sur /docs, interface sur /ui"}
+
+
+@app.get("/health")
+def health():
+    """Vérifie que l'API tourne et que le modèle est chargé (utile pour Docker)."""
+    return {"status": "ok", "modele_charge": ETAT["modele"] is not None}
+
+
+@app.get("/ui", include_in_schema=False)
+def interface_web():
+    """Interface web simple pour tester la prédiction (piste d'excellence)."""
+    return FileResponse(os.path.join(DOSSIER_STATIC, "index.html"))
 
 
 @app.post("/predict")

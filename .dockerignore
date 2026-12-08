@@ -1,0 +1,36 @@
+# On exclut tout ce qui est inutile pour faire tourner l'API -> image plus petite
+.git
+.gitignore
+venv/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.bak*
+*.log
+nohup.out
+
+# Notebooks, archives, anciens dossiers
+*.ipynb
+*.zip
+projet/
+
+# Outils de dev / tests / orchestration
+tests/
+test_environment.py
+.pylintrc
+setup.cfg
+pipeline_prefect.py
+deploiement_prefect.py
+main.py
+requirements.txt
+
+# MLflow : on ne garde que le dossier du modèle copié dans le Dockerfile
+mlflow.db
+mlruns/*/[0-9a-f]*/
+mlartifacts/
+
+# Fichiers Docker eux-mêmes
+Dockerfile*
+docker-compose*.yml
+.dockerignore

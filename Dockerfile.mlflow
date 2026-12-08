@@ -1,0 +1,17 @@
+# Excellence : serveur MLflow conteneurisé (métriques + stockage des modèles)
+FROM python:3.14-slim
+
+ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 MLFLOW_DISABLE_AGENT_HINT=1
+RUN pip install mlflow==3.18.0
+
+# /mlflow est monté en volume : la base et les artefacts survivent au conteneur
+WORKDIR /mlflow
+VOLUME ["/mlflow"]
+EXPOSE 5000
+
+CMD ["mlflow", "server", \
+     "--host", "0.0.0.0", "--port", "5000", \
+     "--backend-store-uri", "sqlite:////mlflow/mlflow.db", \
+     "--artifacts-destination", "/mlflow/artifacts", \
+     "--serve-artifacts", \
+     "--allowed-hosts", "*"]

@@ -1,0 +1,27 @@
+# Excellence : API + serveur MLflow lancés ensemble
+#   docker compose up -d --build
+#   API + UI : http://localhost:8000/ui     MLflow : http://localhost:5000
+services:
+  mlflow:
+    build:
+      context: .
+      dockerfile: Dockerfile.mlflow
+    image: yassine_gasmi_4dsi9_mlflow
+    ports:
+      - "5000:5000"
+    volumes:
+      - mlflow-data:/mlflow
+
+  api:
+    build: .
+    image: yassine_gasmi_4dsi9_mlops
+    ports:
+      - "8000:8000"
+    environment:
+      # Les runs lancés depuis l'API (/retrain) peuvent tracer vers ce serveur
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+    depends_on:
+      - mlflow
+
+volumes:
+  mlflow-data:

@@ -11,12 +11,21 @@ Flows :
     python pipeline_prefect.py --flow evaluate   # chargement du modèle + évaluation
     python pipeline_prefect.py --flow predict    # chargement du modèle + prédiction
     python pipeline_prefect.py --flow api        # lance l'API FastAPI
+    python pipeline_prefect.py --flow docker     # build + lancement + test du conteneur
+    python pipeline_prefect.py --flow cd         # build + test + tag + push Docker Hub + run
+
+Variables d'environnement (Atelier 6) :
+    IMAGE_NAME      nom de l'image (prenom_nom_classe_mlops)
+    DOCKERHUB_USER  identifiant Docker Hub (faire « docker login » avant le flow cd)
+    IMAGE_TAG       tag de l'image (défaut : latest)
 """
 
 import argparse
 import os
 import subprocess  # nosec B404 : commandes fixes, sans entrée utilisateur
 import sys
+import time
+import urllib.request
 
 from prefect import flow, get_run_logger, task
 
@@ -26,6 +35,13 @@ import model_pipeline
 PYTHON = sys.executable
 FICHIERS_PROJET = ["model_pipeline.py", "main.py", "pipeline_prefect.py"]
 DOSSIER_TESTS = "tests"
+
+# ------------------------------------------------------------ Atelier 6 : Docker
+IMAGE_NAME = os.getenv("IMAGE_NAME", "yassine_gasmi_classe_mlops")
+IMAGE_TAG = os.getenv("IMAGE_TAG", "latest")
+DOCKERHUB_USER = os.getenv("DOCKERHUB_USER", "")
+NOM_CONTENEUR = "api-capital-gain"
+PORT_API = 8000
 
 
 def _run(commande):
@@ -212,7 +228,103 @@ def flow_mlflow():
     launch_mlflow()
 
 
+# ------------------------------------------------------- tasks : Docker (Atelier 6)
+def _image_locale():
+    return f"{IMAGE_NAME}:{IMAGE_TAG}"
+
+
+def _image_hub():
+    if not DOCKERHUB_USER:
+        raise ValueError("Définir DOCKERHUB_USER (identifiant Docker Hub).")
+    return f"{DOCKERHUB_USER}/{IMAGE_NAME}:{IMAGE_TAG}"
+
+
+@task(name="docker-build")
+def docker_build():
+    """Construit l'image Docker à partir du Dockerfile."""
+    _run(["docker", "build", "-t", _image_locale(), "."])
+    _run(["docker", "images", IMAGE_NAME])
+    get_run_logger().info("Image construite : %s", _image_locale())
+    return _image_locale()
+
+
+@task(name="docker-run")
+def docker_run(image):
+    """(Re)lance le conteneur en arrière-plan sur le port 8000."""
+    subprocess.run(  # nosec B603 B607 : arguments fixes
+        ["docker", "rm", "-f", NOM_CONTENEUR], capture_output=True, check=False
+    )
+    _run(["docker", "run", "-d", "--name", NOM_CONTENEUR,
+          "-p", f"{PORT_API}:8000", image])
+    get_run_logger().info("API : http://127.0.0.1:%s/docs  |  UI : /ui", PORT_API)
+
+
+@task(name="docker-test", retries=2, retry_delay_seconds=5)
+def docker_test():
+    """Vérifie que le conteneur répond et que le modèle est chargé."""
+    url = f"http://127.0.0.1:{PORT_API}"
+    for _ in range(30):
+        try:
+            with urllib.request.urlopen(f"{url}/health", timeout=3) as rep:  # nosec B310
+                etat = rep.read().decode()
+            break
+        except OSError:
+            time.sleep(2)
+    else:
+        raise RuntimeError("Le conteneur ne répond pas sur /health.")
+    if '"modele_charge":true' not in etat.replace(" ", ""):
+        raise RuntimeError(f"Modèle non chargé dans le conteneur : {etat}")
+    requete = urllib.request.Request(  # nosec B310 : URL locale fixe
+        f"{url}/predict",
+        data=b'{"education_groupe":"4-Bachelors","tranche_age":"36-45",'
+        b'"occupation":"Exec-managerial","workclass":"Private",'
+        b'"est_marie":1,"hours-per-week":45}',
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(requete, timeout=10) as rep:  # nosec B310
+        resultat = rep.read().decode()
+    get_run_logger().info("Test /predict : %s", resultat)
+    return resultat
+
+
+@task(name="docker-tag")
+def docker_tag(image):
+    """Tague l'image locale avec le nom Docker Hub (utilisateur/image:tag)."""
+    cible = _image_hub()
+    _run(["docker", "tag", image, cible])
+    return cible
+
+
+@task(name="docker-push")
+def docker_push(image_hub):
+    """Pousse l'image sur Docker Hub (nécessite « docker login » au préalable)."""
+    _run(["docker", "push", image_hub])
+    get_run_logger().info("Image publiée : https://hub.docker.com/r/%s",
+                          image_hub.split(":")[0])
+
+
+@flow(name="docker", log_prints=True)
+def flow_docker():
+    """Construit l'image, lance le conteneur et teste l'API."""
+    image = docker_build()
+    docker_run(image)
+    docker_test()
+
+
+@flow(name="cd", log_prints=True)
+def flow_cd():
+    """Déploiement continu : build, lancement + test, tag, push sur Docker Hub."""
+    image = docker_build()
+    docker_run(image)
+    docker_test()
+    image_hub = docker_tag(image)
+    docker_push(image_hub)
+
+
 FLOWS = {
+    "docker": flow_docker,
+    "cd": flow_cd,
     "all": flow_all,
     "api": flow_api,
     "mlflow": flow_mlflow,
